@@ -32,6 +32,21 @@
   .actions a,.actions button{flex:1;text-align:center;text-decoration:none;border-radius:8px;padding:8px;font-size:13px}
   .actions a{border:1px solid var(--line);color:var(--text)}
   .actions button{background:#21262d;color:var(--text);border:1px solid var(--line);font-weight:600}
+  .ghost{background:#21262d;color:var(--text);border:1px solid var(--line)}
+  #evidence{font-size:13px;color:var(--muted);line-height:1.7}
+  #evidence b{color:var(--text)} #evidence a{color:var(--accent)}
+  .evgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px 18px}
+  /* 🧶 Ugly Christmas sweater mode — Hack-mas ugliest-sweater prize bait.
+     Deliberately clashing: red/green/gold knit stripes, snowflakes, Comic Sans. */
+  body.sweater{--bg:#7a0c0c;--card:#0b5d2a;--line:#ffd700;--text:#fff8dc;--muted:#ffe9a8;--accent:#ffdf00;--warn:#ff8c00;
+    font-family:"Comic Sans MS","Comic Neue",cursive;
+    background:repeating-linear-gradient(0deg,#7a0c0c 0 46px,#0b5d2a 46px 92px,#7a0c0c 92px 100px,#ffd700 100px 108px)}
+  body.sweater .panel,body.sweater .card{border:4px dashed #ffd700;border-radius:4px;
+    background:repeating-linear-gradient(45deg,#0b5d2a 0 22px,#8b0000 22px 44px)}
+  body.sweater h1::after{content:" ❄️🦌🎄🧶🎅❄️"}
+  body.sweater button{background:#ffd700;color:#7a0c0c;border:3px dotted #0b5d2a}
+  body.sweater input,body.sweater select{background:#fff8dc;color:#7a0c0c;border:3px dashed #0b5d2a}
+  body.sweater .tag{border-style:dashed}
 </style>
 </head>
 <body>
@@ -48,6 +63,9 @@
     <div><label>Time budget (hours)</label><input id="budget" type="number" value="20" min="1" style="width:110px"></div>
     <div><label>Deadline window (days)</label><input id="window" type="number" value="30" min="1" style="width:130px"></div>
     <button id="scan">Scan now</button>
+    <button id="patrol" class="ghost" title="Agent patrol: only report opportunities never seen before">🛰️ Patrol (new only)</button>
+    <button id="exportBox" class="ghost" title="Export today's brief to Box">📦 Export brief to Box</button>
+    <button id="sweater" class="ghost" title="Ugly Christmas sweater mode">🧶 Ugly sweater</button>
   </div>
   <div class="cats" style="margin-top:12px">
     <label><input type="checkbox" value="hackathon" checked> Hackathons</label>
@@ -55,6 +73,11 @@
     <label><input type="checkbox" value="grant" checked> Grants</label>
   </div>
   <div id="status">Loading connector status…</div>
+</section>
+
+<section class="panel" id="evidencePanel">
+  <b>🧾 Agent evidence</b> <span style="color:var(--muted);font-size:12px">live from <code>/api/evidence</code> — proof of work, not a mockup</span>
+  <div id="evidence">Loading…</div>
 </section>
 
 <main id="results"></main>
@@ -65,8 +88,24 @@ async function health(){
   const h = await (await fetch('/api/health')).json();
   const c = h.connectors;
   $('status').textContent =
-    `Connectors — Tavily: ${c.tavily} · Pinecone: ${c.pinecone} · GitHub: ${c.github}` +
+    `Connectors — Tavily: ${c.tavily} · Pinecone: ${c.pinecone} · GitHub: ${c.github} · Box: ${c.box}` +
     (h.demo_mode ? ' · demo data mode (add connectors for live search)' : ' · live mode');
+}
+async function evidence(){
+  try{
+    const e = await (await fetch('/api/evidence')).json();
+    const c = e.connectors, ls = e.last_scan;
+    const tracked = (e.tracked||[]).slice(-3).map(t =>
+      `<a href="${t.url}" target="_blank" rel="noopener">${(t.title||'issue').slice(0,48)}</a>`).join(' · ') || 'none yet';
+    $('evidence').innerHTML = `<div class="evgrid">
+      <span>Connectors: <b>Tavily ${c.tavily}</b> · <b>Pinecone ${c.pinecone}</b> · <b>GitHub ${c.github}</b> · <b>Box ${c.box}</b></span>
+      <span>Memory: <b>${e.seen_count}</b> opportunities seen before</span>
+      <span>Last scan: <b>${ls ? new Date(ls.at).toLocaleString() : 'never'}</b>${ls ? ` · ${ls.count} found · <b>${ls.new_count} new</b> · ${ls.duplicates_dropped} duplicates dropped · source ${ls.source}` : ''}</span>
+      <span>Tracked issues: ${tracked}</span>
+      <span>Last Box export: <b>${e.last_export ? (e.last_export.uploaded ? `<a href="${e.last_export.url}" target="_blank" rel="noopener">${e.last_export.filename}</a>` : e.last_export.filename + ' (' + (e.last_export.error||'failed') + ')') : 'none yet'}</b></span>
+      <span>Repo: <a href="https://github.com/${e.github_repo}" target="_blank" rel="noopener">${e.github_repo}</a></span>
+    </div>`;
+  }catch(err){ $('evidence').textContent = 'Evidence unavailable: ' + err; }
 }
 function card(o){
   const urgent = o.days_left !== null && o.days_left <= 7;
@@ -97,22 +136,44 @@ async function track(json, btn){
   if(r.url){ btn.textContent = r.created ? 'Issue created ✓' : 'Open issue form ↗';
              window.open(r.url,'_blank'); }
   else { btn.textContent = r.error || 'Not configured'; }
+  evidence();
 }
-$('scan').onclick = async () => {
-  $('scan').disabled = true; $('scan').textContent = 'Scanning…';
+async function runScan(patrol){
+  const btn = patrol ? $('patrol') : $('scan');
+  btn.disabled = true; const label = btn.textContent; btn.textContent = 'Scanning…';
   const body = { skills: $('skills').value, budget_hours: +$('budget').value,
-    window_days: +$('window').value,
+    window_days: +$('window').value, patrol: !!patrol,
     categories: [...document.querySelectorAll('.cats input:checked')].map(i=>i.value) };
   const data = await (await fetch('/api/scan',{method:'POST',
     headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})).json();
   $('results').innerHTML = data.opportunities.map(card).join('') ||
-    '<p style="color:var(--muted)">No opportunities in this window. Widen the deadline window.</p>';
-  $('status').textContent =
-    `Source: ${data.source} · ${data.count} opportunities · ` +
+    `<p style="color:var(--muted)">${patrol
+      ? '🛰️ Patrol complete: nothing new since last patrol. The agent remembers everything it has seen.'
+      : 'No opportunities in this window. Widen the deadline window.'}</p>`;
+  $('status').innerHTML =
+    `Source: ${data.source} · ${data.total_count} opportunities · ` +
+    `<b>${data.new_count} new</b> · ${data.seen_before_count} seen before · ` +
     `${data.duplicates_dropped} semantic duplicates dropped · ranked by ROI score`;
-  $('scan').disabled = false; $('scan').textContent = 'Scan now';
+  btn.disabled = false; btn.textContent = label;
+  evidence();
+}
+$('scan').onclick = () => runScan(false);
+$('patrol').onclick = () => runScan(true);
+$('exportBox').onclick = async () => {
+  $('exportBox').disabled = true; $('exportBox').textContent = 'Exporting…';
+  const r = await (await fetch('/api/export-box',{method:'POST',
+    headers:{'Content-Type':'application/json'}, body: '{}'})).json();
+  $('exportBox').textContent = r.uploaded ? `📦 ${r.filename} ✓` : `📦 Box: ${r.error||'failed'}`;
+  if(r.uploaded && r.url) window.open(r.url,'_blank');
+  $('exportBox').disabled = false;
+  evidence();
 };
-health().then(()=>$('scan').click());
+$('sweater').onclick = () => {
+  const on = document.body.classList.toggle('sweater');
+  try{ localStorage.setItem('ugly-sweater', on ? '1' : ''); }catch(e){}
+};
+try{ if(localStorage.getItem('ugly-sweater')) document.body.classList.add('sweater'); }catch(e){}
+health(); evidence().then(()=>$('scan').click());
 </script>
 </body>
 </html>
