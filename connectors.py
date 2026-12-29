@@ -19,6 +19,10 @@ Configuration (env vars), per provider, gateway first, direct key fallback:
   PINECONE_API_KEY + PINECONE_INDEX_HOST   local-dev fallback
   GITHUB_GATEWAY_BASE   e.g. http://sprite.internal/v1/gateway/github/conn_xxx
   GITHUB_TOKEN + GITHUB_REPO (owner/repo)  local-dev fallback / issue-link mode
+  BOX_GATEWAY_BASE      e.g. http://sprite.internal/v1/gateway/box/conn_xxx
+                        (Box is an OAuth connector in the Fly catalog:
+                        upstream api.box.com, scope root_readwrite)
+  BOX_ACCESS_TOKEN      local-dev fallback; BOX_FOLDER_ID defaults to "0" (root)
 
 Unknowns (verify after registration): exact provider slug + path mapping for
 Tavily/Pinecone in the connector catalog, and whether Pinecone's per-index
@@ -164,9 +168,87 @@ class GitHub:
         return {"created": False, "url": "", "error": "GITHUB_REPO not configured"}
 
 
+class Box:
+    """Export the daily brief to Box as a Markdown file.
+
+    Box upload API: POST /2.0/files/content (multipart: attributes JSON +
+    file part). Through the Sprites gateway the OAuth credential is attached
+    by Fly; direct mode sends a bearer token. If a file with the same name
+    already exists Box returns 409 with the existing file id in the error
+    body -- we then upload a new version via /2.0/files/{id}/content so the
+    daily brief is idempotent per day.
+    """
+
+    def __init__(self):
+        self.gateway = os.environ.get("BOX_GATEWAY_BASE", "").rstrip("/")
+        self.token = os.environ.get("BOX_ACCESS_TOKEN", "")
+        self.folder_id = os.environ.get("BOX_FOLDER_ID", "0")
+
+    @property
+    def mode(self):
+        return "gateway" if self.gateway else ("direct-key" if self.token else "off")
+
+    @property
+    def _base(self):
+        return self.gateway or "https://upload.box.com"
+
+    @property
+    def _headers(self):
+        return {} if self.gateway else {"Authorization": f"Bearer {self.token}"}
+
+    def _upload(self, url, filename, content):
+        boundary = "----bounty-radar-7f3a9c"
+        attributes = json.dumps(
+            {"name": filename, "parent": {"id": str(self.folder_id)}})
+        body = b"".join([
+            f"--{boundary}\r\n".encode(),
+            b'Content-Disposition: form-data; name="attributes"\r\n\r\n',
+            attributes.encode(), b"\r\n",
+            f"--{boundary}\r\n".encode(),
+            f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'.encode(),
+            b"Content-Type: text/markdown\r\n\r\n",
+            content.encode(), b"\r\n",
+            f"--{boundary}--\r\n".encode(),
+        ])
+        req = urllib.request.Request(
+            url, data=body, method="POST",
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
+                     **self._headers})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.status, json.loads(resp.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode(errors="replace")
+            try:
+                return e.code, json.loads(raw or "{}")
+            except json.JSONDecodeError:
+                return e.code, {"raw": raw[:300]}
+
+    def upload_markdown(self, filename, content):
+        if self.mode == "off":
+            return {"uploaded": False, "error": "Box not configured"}
+        status, data = self._upload(
+            f"{self._base}/2.0/files/content", filename, content)
+        if status == 409:  # same name exists -> upload new version
+            conflicts = ((data.get("context_info") or {}).get("conflicts") or {})
+            file_id = conflicts.get("id")
+            if file_id:
+                status, data = self._upload(
+                    f"{self._base}/2.0/files/{file_id}/content", filename, content)
+        entries = data.get("entries") or []
+        if status in (200, 201) and entries:
+            entry = entries[0]
+            return {"uploaded": True, "file_id": entry.get("id"),
+                    "name": entry.get("name"),
+                    "url": f"https://app.box.com/file/{entry.get('id')}"}
+        return {"uploaded": False, "error": f"Box upload HTTP {status}",
+                "detail": json.dumps(data)[:300]}
+
+
 def status():
     return {
         "tavily": Tavily().mode,
         "pinecone": Pinecone().mode,
         "github": GitHub().mode,
+        "box": Box().mode,
     }
