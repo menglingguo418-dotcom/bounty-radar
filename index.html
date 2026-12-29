@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bounty Radar — find your next payday</title>
+<style>
+  :root{--bg:#0d1117;--card:#161b22;--line:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#3fb950;--warn:#d29922}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+  header{padding:28px 20px 8px;max-width:980px;margin:auto}
+  h1{margin:0;font-size:30px} h1 span{color:var(--accent)}
+  .sub{color:var(--muted);margin-top:6px}
+  .panel{max-width:980px;margin:16px auto;padding:16px 20px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
+  label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+  input,select{background:#0d1117;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px 10px}
+  button{background:var(--accent);color:#04140a;border:0;border-radius:8px;padding:10px 18px;font-weight:700;cursor:pointer}
+  button:disabled{opacity:.5}
+  .cats label{display:inline-flex;gap:5px;align-items:center;margin-right:12px;font-size:14px;color:var(--text)}
+  #status{color:var(--muted);font-size:13px;margin-top:10px}
+  main{max-width:980px;margin:auto;padding:0 20px 40px;display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:8px}
+  .card h3{margin:0;font-size:16px;line-height:1.35}
+  .meta{display:flex;gap:8px;flex-wrap:wrap;font-size:12px}
+  .tag{border:1px solid var(--line);border-radius:20px;padding:2px 9px;color:var(--muted)}
+  .tag.prize{color:var(--accent);border-color:var(--accent);font-weight:700}
+  .tag.urgent{color:var(--warn);border-color:var(--warn)}
+  .summary{color:var(--muted);font-size:13px;flex:1}
+  .scorebar{height:6px;background:#0d1117;border-radius:3px;overflow:hidden}
+  .scorebar i{display:block;height:100%;background:var(--accent)}
+  .actions{display:flex;gap:8px}
+  .actions a,.actions button{flex:1;text-align:center;text-decoration:none;border-radius:8px;padding:8px;font-size:13px}
+  .actions a{border:1px solid var(--line);color:var(--text)}
+  .actions button{background:#21262d;color:var(--text);border:1px solid var(--line);font-weight:600}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎯 Bounty <span>Radar</span></h1>
+  <p class="sub">A personal agent living on a Fly Sprite. It scans the web for hackathons, bounties,
+  grants and prize challenges, remembers what it has seen, and ranks everything by expected value per hour.</p>
+</header>
+
+<section class="panel">
+  <div class="row">
+    <div style="flex:2;min-width:220px"><label>Your skills (comma separated)</label>
+      <input id="skills" style="width:100%" value="python, javascript, video"></div>
+    <div><label>Time budget (hours)</label><input id="budget" type="number" value="20" min="1" style="width:110px"></div>
+    <div><label>Deadline window (days)</label><input id="window" type="number" value="30" min="1" style="width:130px"></div>
+    <button id="scan">Scan now</button>
+  </div>
+  <div class="cats" style="margin-top:12px">
+    <label><input type="checkbox" value="hackathon" checked> Hackathons</label>
+    <label><input type="checkbox" value="bounty" checked> Bounties</label>
+    <label><input type="checkbox" value="grant" checked> Grants</label>
+  </div>
+  <div id="status">Loading connector status…</div>
+</section>
+
+<main id="results"></main>
+
+<script>
+const $ = id => document.getElementById(id);
+async function health(){
+  const h = await (await fetch('/api/health')).json();
+  const c = h.connectors;
+  $('status').textContent =
+    `Connectors — Tavily: ${c.tavily} · Pinecone: ${c.pinecone} · GitHub: ${c.github}` +
+    (h.demo_mode ? ' · demo data mode (add connectors for live search)' : ' · live mode');
+}
+function card(o){
+  const urgent = o.days_left !== null && o.days_left <= 7;
+  const pct = Math.max(4, Math.min(100, o.score));
+  return `<article class="card">
+    <h3>${o.title}</h3>
+    <div class="meta">
+      <span class="tag prize">$${(o.prize_usd||0).toLocaleString()}</span>
+      <span class="tag">${o.category}</span>
+      <span class="tag ${urgent?'urgent':''}">${o.days_left===null?'deadline ?':o.days_left+' days left'}</span>
+      <span class="tag">~${o.est_hours}h</span>
+      ${o.seen_before?'<span class="tag">seen before</span>':'<span class="tag">new</span>'}
+    </div>
+    <p class="summary">${o.summary||''}</p>
+    <div class="meta"><span>ROI score <b>${o.score}</b></span><span>EV $${o.ev_per_hour}/h</span>
+      <span>skill match ${o.skill_match}</span></div>
+    <div class="scorebar"><i style="width:${pct}%"></i></div>
+    <div class="actions">
+      <a href="${o.url}" target="_blank" rel="noopener">Open</a>
+      <button onclick='track(${JSON.stringify(JSON.stringify(o))}, this)'>Track on GitHub</button>
+    </div></article>`;
+}
+async function track(json, btn){
+  btn.disabled = true; btn.textContent = 'Tracking…';
+  const r = await (await fetch('/api/track',{method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({opportunity: JSON.parse(json)})})).json();
+  if(r.url){ btn.textContent = r.created ? 'Issue created ✓' : 'Open issue form ↗';
+             window.open(r.url,'_blank'); }
+  else { btn.textContent = r.error || 'Not configured'; }
+}
+$('scan').onclick = async () => {
+  $('scan').disabled = true; $('scan').textContent = 'Scanning…';
+  const body = { skills: $('skills').value, budget_hours: +$('budget').value,
+    window_days: +$('window').value,
+    categories: [...document.querySelectorAll('.cats input:checked')].map(i=>i.value) };
+  const data = await (await fetch('/api/scan',{method:'POST',
+    headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})).json();
+  $('results').innerHTML = data.opportunities.map(card).join('') ||
+    '<p style="color:var(--muted)">No opportunities in this window. Widen the deadline window.</p>';
+  $('status').textContent =
+    `Source: ${data.source} · ${data.count} opportunities · ` +
+    `${data.duplicates_dropped} semantic duplicates dropped · ranked by ROI score`;
+  $('scan').disabled = false; $('scan').textContent = 'Scan now';
+};
+health().then(()=>$('scan').click());
+</script>
+</body>
+</html>
