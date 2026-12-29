@@ -171,12 +171,13 @@ class GitHub:
 class Box:
     """Export the daily brief to Box as a Markdown file.
 
-    Box upload API: POST /2.0/files/content (multipart: attributes JSON +
-    file part). Through the Sprites gateway the OAuth credential is attached
-    by Fly; direct mode sends a bearer token. If a file with the same name
-    already exists Box returns 409 with the existing file id in the error
-    body -- we then upload a new version via /2.0/files/{id}/content so the
-    daily brief is idempotent per day.
+    Box upload API (multipart: attributes JSON + file part). Through the
+    Sprites gateway the OAuth credential is attached by Fly and uploads go
+    to /upload/files/content (per the connector usage snippet; upstream is
+    api.box.com). Direct mode posts to upload.box.com/api/2.0/files/content
+    with a bearer token. If a file with the same name already exists Box
+    returns 409 with the existing file id in the error body -- we then
+    upload a new version so the daily brief is idempotent per day.
     """
 
     def __init__(self):
@@ -227,14 +228,16 @@ class Box:
     def upload_markdown(self, filename, content):
         if self.mode == "off":
             return {"uploaded": False, "error": "Box not configured"}
+        prefix = "/upload" if self.gateway else "/api/2.0"
         status, data = self._upload(
-            f"{self._base}/2.0/files/content", filename, content)
+            f"{self._base}{prefix}/files/content", filename, content)
         if status == 409:  # same name exists -> upload new version
             conflicts = ((data.get("context_info") or {}).get("conflicts") or {})
             file_id = conflicts.get("id")
             if file_id:
                 status, data = self._upload(
-                    f"{self._base}/2.0/files/{file_id}/content", filename, content)
+                    f"{self._base}{prefix}/files/{file_id}/content",
+                    filename, content)
         entries = data.get("entries") or []
         if status in (200, 201) and entries:
             entry = entries[0]
