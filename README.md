@@ -104,7 +104,7 @@ If GitHub is not connected, "Track" falls back to a prefilled issue URL.
 ## Files
 
 - `app.py` — server, scan pipeline, ROI scoring, demo data
-- `connectors.py` — Tavily / Pinecone / GitHub connector layer (gateway-first)
+- `connectors.py` — Tavily / Pinecone / GitHub / Box connector layer (gateway-first)
 - `index.html` — single-file UI
 - `tests/smoke_test.py` — offline smoke test (demo mode)
 
@@ -117,6 +117,11 @@ If GitHub is not connected, "Track" falls back to a prefilled issue URL.
   Sprites gateway; no API key inside the Sprite.
 - **GitHub connector (gateway): working** — with `GITHUB_REPO` set in the
   service env, "Track" creates a real issue via the gateway.
+- **Box connector (gateway, OAuth): working** — "Export brief to Box"
+  uploads `bounty-brief-YYYY-MM-DD.md` through the gateway
+  (`/upload/files/content`); verified live, the evidence panel links the
+  uploaded file. All four connectors (Tavily, Pinecone, GitHub, Box) are
+  authorized for this Sprite; `/api/health` reports each mode.
 - **Pinecone connector (gateway): data-plane returns 403** through the
   gateway in our deployment, so semantic memory currently **falls back to
   local TF-cosine dedupe + `seen.json` history** (the error is surfaced per
