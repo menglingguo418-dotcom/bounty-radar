@@ -22,9 +22,21 @@ opportunity into a tracked GitHub issue.
                 │     semantic memory: dedupe + "seen before" history
                 │     (integrated embedding, no LLM needed)
                 │
-                └─ GitHub connector ───► Sprites gateway ──► api.github.com
-                      one-click tracking issue per opportunity
+                ├─ GitHub connector ───► Sprites gateway ──► api.github.com
+                │     one-click tracking issue per opportunity
+                │
+                └─ Box connector ──────► Sprites gateway ──► api.box.com
+                      daily brief export (bounty-brief-YYYY-MM-DD.md)
 ```
+
+**Agent patrol mode:** the agent remembers every opportunity it has ever
+seen (`seen.json` + Pinecone when available). Patrol diffs a fresh scan
+against that memory and only reports what is **new** — run it daily and it
+stays silent until fresh money appears. The homepage evidence panel (and
+`GET /api/evidence`) shows connector modes, memory size, last scan
+(new/seen/duplicates), tracked issues and the last Box export, so the
+agent's work is verifiable at a glance. There is also an ugly Christmas
+sweater theme toggle (🧶) for Hack-mas.
 
 Credentials never enter the Sprite. Each connector's key/token is stored in
 the Fly organization; the app calls
@@ -79,10 +91,15 @@ If GitHub is not connected, "Track" falls back to a prefilled issue URL.
 
 ## API
 
-- `GET /` — web UI
+- `GET /` — web UI (evidence panel, patrol, Box export, ugly-sweater toggle)
 - `GET /api/health` — connector modes (`gateway` / `direct-key` / `off`)
-- `POST /api/scan` — `{skills, budget_hours, window_days, categories[]}`
+- `GET /api/evidence` — connector modes, memory size, last scan
+  (new/seen/duplicates), tracked issues, last Box export
+- `POST /api/scan` — `{skills, budget_hours, window_days, categories[],
+  patrol}`; with `patrol: true` only never-seen opportunities are returned
 - `POST /api/track` — `{opportunity}` → creates (or links) a GitHub issue
+- `POST /api/export-box` — uploads `bounty-brief-YYYY-MM-DD.md` to Box
+  (new version if the day's brief already exists)
 
 ## Files
 
